@@ -64,6 +64,12 @@ type Config struct {
 	// page next to the openLitfass tracker. For a GitHub tracker the page
 	// links straight to the bug.yml / feature.yml issue forms. Optional.
 	IssuesURL string `json:"issuesUrl,omitempty"`
+	// FuzzyMerge also merges events from different sources whose titles
+	// are worded differently ("Sweeney Todd" and "Sweeney Todd:
+	// Kaisersaal-Spezial" at the same date and time). Off by default: the
+	// exact match on date, start time and title never merges different
+	// events by mistake. See writer.fuzzyMerge for the rules.
+	FuzzyMerge bool `json:"fuzzyMerge,omitempty"`
 
 	// The settings below can also be set as OL_ environment variables,
 	// which win over instance.json (resolved by app.ResolveSettings).
