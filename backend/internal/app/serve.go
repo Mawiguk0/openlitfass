@@ -374,6 +374,10 @@ func setCacheHeaders(w http.ResponseWriter, p string) {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if p == "/"+EmbedFile {
+		// Made to be shown in iframes on any website (see embed.go).
+		w.Header().Set("Content-Security-Policy", "frame-ancestors *")
+	}
 }
 
 // noListing hides directory listings (e.g. /data/) and the build marker.

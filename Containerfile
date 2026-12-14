@@ -70,6 +70,9 @@ EXPOSE 8080
 # Optional SEO extras, off by default (see https://docs.openlitfass.org/?page=seo):
 # OL_STATIC_PAGES=true (termine/, pre-rendered start page),
 # OL_SITEMAP_GENERATOR=true (sitemap.xml, robots.txt).
+# Optional: OL_EMBED=true writes embed.html, an event list that other
+# websites can show in an iframe (overrides instance.json "embed"); off by
+# default (see https://docs.openlitfass.org/?page=embed).
 # The health check has a listener of its own, reachable only from inside the
 # container: the site's port holds a bounded number of connections, and a
 # check that waits behind them would report a busy site as unhealthy. It

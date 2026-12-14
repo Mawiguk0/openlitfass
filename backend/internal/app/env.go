@@ -27,6 +27,7 @@ const (
 	EnvPublicDir        = "OL_PUBLIC_DIR"              // serve: build directory
 	EnvStaticPages      = "OL_STATIC_PAGES"            // static event pages + pre-rendered start page; instance.json staticPages
 	EnvSitemap          = "OL_SITEMAP_GENERATOR"       // sitemap.xml + robots.txt; instance.json sitemap
+	EnvEmbed            = "OL_EMBED"                   // embed.html for iframes on other websites; instance.json embed
 	EnvHTTPCache        = "OL_HTTP_CACHE"              // fetch: HTTP cache on/off; instance.json httpCache
 	EnvUserAgentContact = "OL_USER_AGENT_CONTACT"      // fetch: contact in the User-Agent; instance.json userAgentContact
 	EnvAllowPrivate     = "OL_ALLOW_PRIVATE_ADDRESSES" // fetch: sources may reach loopback/private addresses; instance.json allowPrivateAddresses
@@ -46,6 +47,9 @@ type SiteOptions struct {
 	StaticPages bool
 	// Sitemap writes sitemap.xml and robots.txt (needs baseUrl).
 	Sitemap bool
+	// Embed writes embed.html, the event list for iframes on other
+	// websites (see embed.go).
+	Embed bool
 }
 
 // Setting is the effective value of a setting and where it comes from:
@@ -63,6 +67,7 @@ type Setting[T comparable] struct {
 type Settings struct {
 	StaticPages      Setting[bool]
 	Sitemap          Setting[bool]
+	Embed            Setting[bool]
 	FetchInterval    Setting[time.Duration]
 	FetchTimeout     Setting[time.Duration]
 	HTTPCache        Setting[bool]
@@ -77,6 +82,7 @@ type Settings struct {
 type Flags struct {
 	StaticPages   *bool
 	Sitemap       *bool
+	Embed         *bool
 	FetchInterval *time.Duration
 }
 
@@ -95,7 +101,7 @@ type FetchSettings struct {
 
 // SiteOptions are the settings of a site build.
 func (s Settings) SiteOptions() SiteOptions {
-	return SiteOptions{StaticPages: s.StaticPages.Value, Sitemap: s.Sitemap.Value}
+	return SiteOptions{StaticPages: s.StaticPages.Value, Sitemap: s.Sitemap.Value, Embed: s.Embed.Value}
 }
 
 // Fetch are the settings of a fetch run.
@@ -106,9 +112,10 @@ func (s Settings) Fetch() FetchSettings {
 // String lists every effective value with its source, for the start-up
 // log line.
 func (s Settings) String() string {
-	return fmt.Sprintf("static pages %t (%s), sitemap %t (%s), fetch interval %s (%s), fetch timeout %s (%s), http cache %t (%s), user-agent contact %q (%s), private addresses %t (%s), events per source %d (%s), connections %d (%s)",
+	return fmt.Sprintf("static pages %t (%s), sitemap %t (%s), embed %t (%s), fetch interval %s (%s), fetch timeout %s (%s), http cache %t (%s), user-agent contact %q (%s), private addresses %t (%s), events per source %d (%s), connections %d (%s)",
 		s.StaticPages.Value, s.StaticPages.Source,
 		s.Sitemap.Value, s.Sitemap.Source,
+		s.Embed.Value, s.Embed.Source,
 		s.FetchInterval.Value, s.FetchInterval.Source,
 		s.FetchTimeout.Value, s.FetchTimeout.Source,
 		s.HTTPCache.Value, s.HTTPCache.Source,
@@ -161,6 +168,12 @@ func ResolveSettings(c instance.Config, f Flags) Settings {
 			flagName: "sitemap", flag: f.Sitemap,
 			env: EnvSitemap, parse: parseBool,
 			key: "sitemap", file: c.Sitemap,
+			def: Setting[bool]{Value: false, Source: "default"},
+		}.resolve(),
+		Embed: layers[bool]{
+			flagName: "embed", flag: f.Embed,
+			env: EnvEmbed, parse: parseBool,
+			key: "embed", file: c.Embed,
 			def: Setting[bool]{Value: false, Source: "default"},
 		}.resolve(),
 		FetchInterval: layers[time.Duration]{
