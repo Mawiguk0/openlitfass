@@ -372,3 +372,249 @@ func TestAllRunsPacedSourcesLast(t *testing.T) {
 		t.Errorf("order = %v, want %s", names, want)
 	}
 }
+
+func TestWindowMonths(t *testing.T) {
+	cases := map[string]struct {
+		today     string
+		daysAhead int
+		want      string
+	}{
+		"short window inside one month":    {"2027-01-03", 5, "2027-01"},
+		"window ends on the first":         {"2027-01-31", 1, "2027-01,2027-02"},
+		"across the year boundary":         {"2026-12-20", 45, "2026-12,2027-01,2027-02"},
+		"leap February":                    {"2028-02-28", 2, "2028-02,2028-03"},
+		"default window without daysAhead": {"2026-12-14", 0, "2026-12,2027-01"},
+		"a year ahead":                     {"2026-12-14", 365, "2026-12,2027-01,2027-02,2027-03,2027-04,2027-05,2027-06,2027-07,2027-08,2027-09,2027-10,2027-11,2027-12"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			now, err := time.ParseInLocation("2006-01-02 15:04", tc.today+" 23:30", model.Local)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Act
+			got := baseVars(tc.daysAhead, now)[monthsVar]
+
+			// Assert
+			if strings.Join(got, ",") != tc.want {
+				t.Errorf("months = %v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMainURLsMonths(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, model.Local)
+	cases := map[string]struct {
+		url     string
+		forEach config.ForEach
+		want    string
+		wantErr string
+	}{
+		"year and month": {
+			url:     "https://example.org/feed/?yr={year}&month={month}",
+			forEach: config.ForEach{Var: "months"},
+			want:    "https://example.org/feed/?yr=2026&month=12 https://example.org/feed/?yr=2027&month=1",
+		},
+		"zero-padded month in the path": {
+			url:     "https://example.org/programm/{year}/{month2}",
+			forEach: config.ForEach{Var: "months"},
+			want:    "https://example.org/programm/2026/12 https://example.org/programm/2027/01",
+		},
+		"item is YYYY-MM": {
+			url:     "https://example.org/feed?m={item}&from={today}",
+			forEach: config.ForEach{Var: "months"},
+			want:    "https://example.org/feed?m=2026-12&from=2026-12-20 https://example.org/feed?m=2027-01&from=2026-12-20",
+		},
+		"as query parameter": {
+			url:     "https://example.org/feed",
+			forEach: config.ForEach{Var: "months", Param: "m"},
+			want:    "https://example.org/feed?m=2026-12 https://example.org/feed?m=2027-01",
+		},
+		"no month placeholder": {
+			url:     "https://example.org/feed",
+			forEach: config.ForEach{Var: "months"},
+			wantErr: "needs {year} or {item}",
+		},
+		"year without forEach months": {
+			url:     "https://example.org/feed?yr={year}",
+			wantErr: `need "forEach": {"var": "months"}`,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			cfg := config.SourceConfig{URL: tc.url, DaysAhead: 20}
+			if tc.forEach.Var != "" {
+				cfg.ForEach = &tc.forEach
+			}
+
+			// Act
+			got, err := mainURLs(&cfg, baseVars(cfg.DaysAhead, now))
+
+			// Assert
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("err = %v, want it to contain %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(got, " ") != tc.want {
+				t.Errorf("urls = %v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMonthVarsRejectsOtherValues(t *testing.T) {
+	for _, item := range []string{"2027-13", "2027-1-01", "next", ""} {
+		t.Run(item, func(t *testing.T) {
+			// Act
+			_, err := monthVars(nil, item)
+
+			// Assert
+			if err == nil {
+				t.Errorf("monthVars(%q) gave no error", item)
+			}
+		})
+	}
+}
+
+func TestDropSeen(t *testing.T) {
+	ev := func(id, date, start, title string) model.Event {
+		return model.Event{Source: model.SourceRef{SourceID: id}, Date: date, StartTime: start, Title: title}
+	}
+	cases := map[string]struct {
+		pages [][]model.Event
+		want  int
+	}{
+		"same source id in two pages": {
+			[][]model.Event{{ev("a", "2027-01-31", "20:00", "A")}, {ev("a", "2027-01-31", "20:00", "A"), ev("b", "2027-02-02", "", "B")}},
+			2,
+		},
+		"without ids, same date, time and title": {
+			[][]model.Event{{ev("", "2027-01-31", "20:00", "A")}, {ev("", "2027-01-31", "20:00", "A")}},
+			1,
+		},
+		"without ids, other start time": {
+			[][]model.Event{{ev("", "2027-01-31", "20:00", "A")}, {ev("", "2027-01-31", "21:00", "A")}},
+			2,
+		},
+		"an id never matches a derived key": {
+			[][]model.Event{{ev("2027-01-31|20:00|A|", "x", "", "")}, {ev("", "2027-01-31", "20:00", "A")}},
+			2,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			seen := map[string]bool{}
+			var got []model.Event
+
+			// Act
+			for _, page := range tc.pages {
+				got = append(got, dropSeen(page, seen)...)
+			}
+
+			// Assert
+			if len(got) != tc.want {
+				t.Errorf("got %d events, want %d: %v", len(got), tc.want, got)
+			}
+		})
+	}
+}
+
+func TestStepsMonthPagedICal(t *testing.T) {
+	// Arrange: a My Calendar-like export that returns one month per
+	// request; a daily series shows up in every month page.
+	var mu sync.Mutex
+	var requests []string
+	tomorrow := time.Now().In(model.Local).AddDate(0, 0, 1).Format("20060102")
+	mux := http.NewServeMux()
+	mux.HandleFunc("/feed/", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests = append(requests, r.URL.RequestURI())
+		mu.Unlock()
+		q := r.URL.Query()
+		w.Header().Set("Content-Type", "text/calendar")
+		fmt.Fprint(w, cal(
+			"BEGIN:VEVENT\r\nUID:series@example.org\r\nDTSTART;TZID=Europe/Berlin:"+tomorrow+"T180000\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:Serie\r\nEND:VEVENT\r\n",
+			"BEGIN:VEVENT\r\nUID:month-"+q.Get("yr")+"-"+q.Get("month")+"@example.org\r\nDTSTART;TZID=Europe/Berlin:"+tomorrow+"T100000\r\nSUMMARY:Monat "+q.Get("yr")+"-"+q.Get("month")+"\r\nEND:VEVENT\r\n",
+		))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	cfg := stepConfig(t, `{
+  "type": "ical",
+  "url": "`+srv.URL+`/feed/?yr={year}&month={month}",
+  "daysAhead": 70,
+  "forEach": { "var": "months" }
+}`)
+	months := windowMonths(time.Now().In(model.Local), time.Now().In(model.Local).AddDate(0, 0, 70))
+
+	// Act
+	got := titles(t, cfg)
+
+	// Assert
+	var wantRequests []string
+	monthTitles := 0
+	for _, m := range months {
+		y, mm, _ := strings.Cut(m, "-")
+		wantRequests = append(wantRequests, "/feed/?yr="+y+"&month="+strings.TrimPrefix(mm, "0"))
+	}
+	if strings.Join(requests, " ") != strings.Join(wantRequests, " ") {
+		t.Errorf("requests = %v, want %v", requests, wantRequests)
+	}
+	series := 0
+	for _, title := range got {
+		switch {
+		case title == "Serie":
+			series++
+		case strings.HasPrefix(title, "Monat "):
+			monthTitles++
+		}
+	}
+	if series != 3 || monthTitles != len(months) {
+		t.Errorf("got %d series and %d month events (%v), want 3 and %d", series, monthTitles, got, len(months))
+	}
+}
+
+func TestStepsMonthsRespectsMaxRequests(t *testing.T) {
+	// Arrange
+	ws := newWidgetServer(t)
+	cfg := stepConfig(t, `{
+  "type": "html",
+  "url": "`+ws.URL+`/items?object[]=m{year}{month2}",
+  "daysAhead": 365,
+  "maxRequests": 2,
+  "forEach": { "var": "months" },`+widgetItemFields+`
+}`)
+
+	// Act
+	got := titles(t, cfg)
+
+	// Assert
+	if len(ws.requests) != 2 || len(got) != 2 {
+		t.Errorf("requests = %v, titles = %v, want 2 of each", ws.requests, got)
+	}
+}
+
+func TestStepsCollectMonthsIsRefused(t *testing.T) {
+	// Arrange
+	ws := newWidgetServer(t)
+	cfg := stepConfig(t, `{"type": "html", "steps": [{"url": "`+ws.URL+`/list", "collect": {"months": {"selector": "a"}}}],
+  "url": "`+ws.URL+`/items?object[]={year}", "forEach": {"var": "months"},`+widgetItemFields+`}`)
+
+	// Act
+	_, err := newStepSource(cfg, newTypedSource).Fetch(context.Background())
+
+	// Assert
+	if err == nil || !strings.Contains(err.Error(), "built in") {
+		t.Errorf("err = %v, want the built-in name refused", err)
+	}
+}
