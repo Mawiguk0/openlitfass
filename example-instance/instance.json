@@ -14,5 +14,6 @@
   "staticPages": false,
   "sitemap": false,
   "embed": false,
-  "showVersion": false
+  "showVersion": false,
+  "fuzzyMerge": false
 }
