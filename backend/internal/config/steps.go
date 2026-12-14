@@ -36,7 +36,9 @@ type CollectRule struct {
 
 // ForEach turns the main request into several: one per value of the
 // collected variable Var, or, with Param, Batch values per request added
-// as repeated query parameters (Param=v1&Param=v2...).
+// as repeated query parameters (Param=v1&Param=v2...). Var "months" is
+// built in: the months today..today+daysAhead touches, one request each,
+// with {year}, {month} and {month2} of that month in the URL.
 type ForEach struct {
 	Var string `json:"var"`
 	// Param is the query parameter name, e.g. "object[]". Without it the

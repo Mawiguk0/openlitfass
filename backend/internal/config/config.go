@@ -89,7 +89,8 @@ type SourceConfig struct {
 	// fetches URL; see https://docs.openlitfass.org/?page=source-types#steps.
 	Steps []Step `json:"steps,omitempty"`
 	// ForEach repeats the main request for the values of a collected
-	// variable (see ForEach). The events of all requests are combined.
+	// variable or for every month of the daysAhead window (see ForEach).
+	// The events of all requests are combined, repeats dropped.
 	ForEach *ForEach `json:"forEach,omitempty"`
 	// MaxRequests caps the main requests ForEach makes in one run
 	// (default 20); the remaining values are skipped with a log line.

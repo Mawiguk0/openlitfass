@@ -28,6 +28,12 @@ const defaultMaxRequests = 20
 // source sets no daysAhead.
 const defaultStepDays = 30
 
+// monthsVar is the built-in variable listing the months the
+// {today}..{until} window touches (YYYY-MM). With "forEach": {"var":
+// "months"} each request also gets {year}, {month} and {month2} of its
+// month, for exports that are paged by month.
+const monthsVar = "months"
+
 // usesSteps reports whether cfg needs stepSource: preparatory steps, a
 // forEach main request or placeholders in the main URL.
 func usesSteps(cfg *config.SourceConfig) bool {
@@ -135,6 +141,7 @@ func (s *stepSource) Fetch(ctx context.Context) ([]model.Event, error) {
 	}
 
 	var events []model.Event
+	seen := map[string]bool{}
 	var firstErr error
 	for i, u := range urls {
 		c := s.cfg
@@ -153,6 +160,7 @@ func (s *stepSource) Fetch(ctx context.Context) ([]model.Event, error) {
 			})
 		}
 		if err == nil {
+			evs = dropSeen(evs, seen)
 			// The requests of one run count together.
 			if err := checkItemCount(len(events) + len(evs)); err != nil {
 				return nil, err
@@ -187,22 +195,81 @@ func (s *stepSource) Fetch(ctx context.Context) ([]model.Event, error) {
 	return events, nil
 }
 
+// dropSeen removes the events whose key is already in seen and adds the
+// keys of the others. Several requests of one source can return the same
+// event - a series in every month page of an iCal export, an event that
+// spans two months - and it should count once against the limits. The key
+// is the one writer.Dedupe merges by within a source.
+func dropSeen(evs []model.Event, seen map[string]bool) []model.Event {
+	out := evs[:0]
+	for i := range evs {
+		e := &evs[i]
+		key := e.Source.SourceID
+		if key == "" {
+			key = "\x00" + strings.Join([]string{e.Date, e.StartTime, e.Title, e.Location.Name}, "|")
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, *e)
+	}
+	return out
+}
+
 // baseVars are the placeholders available without any step: {today} and
-// {until} (today + daysAhead, instance-local, YYYY-MM-DD).
+// {until} (today + daysAhead, instance-local, YYYY-MM-DD) and the list
+// "months" (see monthsVar).
 func baseVars(daysAhead int, now time.Time) map[string][]string {
 	if daysAhead <= 0 {
 		daysAhead = defaultStepDays
 	}
 	today := now.In(model.Local)
+	until := today.AddDate(0, 0, daysAhead)
 	return map[string][]string{
-		"today": {today.Format("2006-01-02")},
-		"until": {today.AddDate(0, 0, daysAhead).Format("2006-01-02")},
+		"today":   {today.Format("2006-01-02")},
+		"until":   {until.Format("2006-01-02")},
+		monthsVar: windowMonths(today, until),
 	}
+}
+
+// windowMonths lists every month from from's month to until's month,
+// both included, as YYYY-MM.
+func windowMonths(from, until time.Time) []string {
+	month := func(t time.Time) time.Time {
+		y, m, _ := t.Date()
+		return time.Date(y, m, 1, 0, 0, 0, 0, time.UTC)
+	}
+	var out []string
+	for cur, last := month(from), month(until); !cur.After(last); cur = cur.AddDate(0, 1, 0) {
+		out = append(out, cur.Format("2006-01"))
+	}
+	return out
+}
+
+// monthVars returns a copy of vars with {year}, {month} (1-12) and
+// {month2} (01-12) of item, a value of monthsVar.
+func monthVars(vars map[string][]string, item string) (map[string][]string, error) {
+	t, err := time.Parse("2006-01", item)
+	if err != nil {
+		return nil, fmt.Errorf("forEach %q: %q is not a month (YYYY-MM)", monthsVar, item)
+	}
+	out := make(map[string][]string, len(vars)+3)
+	for k, v := range vars {
+		out[k] = v
+	}
+	out["year"] = []string{t.Format("2006")}
+	out["month"] = []string{t.Format("1")}
+	out["month2"] = []string{t.Format("01")}
+	return out, nil
 }
 
 func runStep(ctx context.Context, st config.Step, vars map[string][]string) error {
 	if len(st.Collect) == 0 {
 		return errors.New(`"collect" is empty`)
+	}
+	if _, ok := st.Collect[monthsVar]; ok {
+		return fmt.Errorf("collect %q: the name is built in, choose another", monthsVar)
 	}
 	u, err := expandURL(st.URL, vars, nil)
 	if err != nil {
@@ -448,7 +515,14 @@ func expandURL(tmpl string, vars map[string][]string, item *string) (string, err
 		return url.QueryEscape(v)
 	})
 	if len(missing) > 0 {
-		return "", fmt.Errorf("url %q: unknown placeholder %s", tmpl, strings.Join(missing, ", "))
+		hint := ""
+		for _, m := range missing {
+			if m == "{year}" || m == "{month}" || m == "{month2}" {
+				hint = ` ({year}, {month} and {month2} need "forEach": {"var": "months"})`
+				break
+			}
+		}
+		return "", fmt.Errorf("url %q: unknown placeholder %s%s", tmpl, strings.Join(missing, ", "), hint)
 	}
 	return out, nil
 }
@@ -471,12 +545,23 @@ func mainURLs(cfg *config.SourceConfig, vars map[string][]string) ([]string, err
 	}
 
 	if fe.Param == "" {
-		if !strings.Contains(cfg.URL, "{item}") {
+		if fe.Var == monthsVar {
+			if !strings.Contains(cfg.URL, "{item}") && !strings.Contains(cfg.URL, "{year}") {
+				return nil, errors.New(`forEach "months" without "param" needs {year} or {item} in "url"`)
+			}
+		} else if !strings.Contains(cfg.URL, "{item}") {
 			return nil, errors.New(`forEach without "param" needs {item} in "url"`)
 		}
 		urls := make([]string, 0, len(vals))
 		for i := range vals {
-			u, err := expandURL(cfg.URL, vars, &vals[i])
+			itemVars := vars
+			if fe.Var == monthsVar {
+				var err error
+				if itemVars, err = monthVars(vars, vals[i]); err != nil {
+					return nil, err
+				}
+			}
+			u, err := expandURL(cfg.URL, itemVars, &vals[i])
 			if err != nil {
 				return nil, err
 			}
