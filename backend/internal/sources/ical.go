@@ -26,7 +26,8 @@ import (
 // timezone), all-day events (VALUE=DATE), STATUS:CANCELLED (kept, flagged
 // as model.Event.Cancelled - also for a cancelled RECURRENCE-ID occurrence),
 // recurring events (RRULE: DAILY/WEEKLY/MONTHLY/YEARLY with INTERVAL,
-// COUNT, UNTIL, BYDAY for WEEKLY; EXDATE; RECURRENCE-ID overrides),
+// COUNT, UNTIL, BYDAY for WEEKLY, BYDAY with an ordinal (2SA, -1FR) and
+// BYMONTHDAY for MONTHLY; EXDATE; RECURRENCE-ID overrides),
 // expanded only inside the fetch window, multi-day events (one event per
 // day while they run, see splitDays). Lenient with known exporter bugs:
 // bare-LF line wraps in CRLF files, \" escapes, ORGANIZER names without CN,
@@ -704,8 +705,17 @@ func expandRRule(start time.Time, rule string, ex map[int64]bool, from, to time.
 		switch k {
 		case "FREQ", "INTERVAL", "COUNT", "UNTIL", "WKST":
 		case "BYDAY":
-			if freq != "WEEKLY" {
-				log.Printf("ical: RRULE %q not supported (BYDAY only with WEEKLY), using first occurrence only", rule)
+			if freq != "WEEKLY" && freq != "MONTHLY" {
+				log.Printf("ical: RRULE %q not supported (BYDAY only with WEEKLY or MONTHLY), using first occurrence only", rule)
+				return []time.Time{start}
+			}
+			if freq == "MONTHLY" && parts["BYMONTHDAY"] != "" {
+				log.Printf("ical: RRULE %q not supported (BYDAY with BYMONTHDAY), using first occurrence only", rule)
+				return []time.Time{start}
+			}
+		case "BYMONTHDAY":
+			if freq != "MONTHLY" {
+				log.Printf("ical: RRULE %q not supported (BYMONTHDAY only with MONTHLY), using first occurrence only", rule)
 				return []time.Time{start}
 			}
 		default:
@@ -715,6 +725,37 @@ func expandRRule(start time.Time, rule string, ex map[int64]bool, from, to time.
 	}
 
 	var byDay []time.Weekday
+	type nthDay struct {
+		n  int // 1..5 or -5..-1: the n-th such weekday of the month
+		wd time.Weekday
+	}
+	var monthDays []nthDay // MONTHLY BYDAY
+	var byMonthDay []int   // MONTHLY BYMONTHDAY
+	if freq == "MONTHLY" {
+		for _, d := range strings.Split(parts["BYDAY"], ",") {
+			if d == "" {
+				continue
+			}
+			wd, ok := weekdays[strings.TrimLeft(d, "+-0123456789")]
+			n, err := strconv.Atoi(strings.TrimRight(d, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+			if !ok || err != nil || n == 0 || n > 5 || n < -5 {
+				log.Printf("ical: RRULE BYDAY %q not supported in MONTHLY rule (needs an ordinal like 2SA or -1FR), using first occurrence only", d)
+				return []time.Time{start}
+			}
+			monthDays = append(monthDays, nthDay{n, wd})
+		}
+		for _, d := range strings.Split(parts["BYMONTHDAY"], ",") {
+			if d == "" {
+				continue
+			}
+			n, err := strconv.Atoi(d)
+			if err != nil || n == 0 || n > 31 || n < -31 {
+				log.Printf("ical: RRULE BYMONTHDAY %q not supported, using first occurrence only", d)
+				return []time.Time{start}
+			}
+			byMonthDay = append(byMonthDay, n)
+		}
+	}
 	if freq == "WEEKLY" && parts["BYDAY"] != "" {
 		for _, d := range strings.Split(parts["BYDAY"], ",") {
 			wd, ok := weekdays[strings.TrimLeft(d, "+-0123456789")]
@@ -798,6 +839,53 @@ func expandRRule(start time.Time, rule string, ex map[int64]bool, from, to time.
 			}
 		}
 	case "MONTHLY":
+		if len(monthDays) > 0 || len(byMonthDay) > 0 {
+			// Walk the months from DTSTART's month in steps of interval; the
+			// occurrences of a month are sorted, those before DTSTART are
+			// dropped by add. Months without the day (a 5th Saturday, the
+			// 31st) just yield fewer or no occurrences, like RFC 5545.
+		months:
+			for i := 0; i <= 12*50; i++ {
+				first := time.Date(start.Year(), start.Month()+time.Month(i*interval), 1,
+					start.Hour(), start.Minute(), start.Second(), start.Nanosecond(), start.Location())
+				if !first.Before(until) {
+					break
+				}
+				dim := time.Date(first.Year(), first.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
+				var days []int
+				for _, d := range byMonthDay {
+					if d < 0 {
+						d += dim + 1
+					}
+					if d >= 1 && d <= dim {
+						days = append(days, d)
+					}
+				}
+				for _, nd := range monthDays {
+					var d int
+					if nd.n > 0 {
+						lead := (int(nd.wd) - int(first.Weekday()) + 7) % 7
+						d = 1 + lead + 7*(nd.n-1)
+					} else {
+						last := (int(first.Weekday()) + dim - 1) % 7
+						d = dim - (last-int(nd.wd)+7)%7 + 7*(nd.n+1)
+					}
+					if d >= 1 && d <= dim {
+						days = append(days, d)
+					}
+				}
+				sort.Ints(days)
+				for j, d := range days {
+					if j > 0 && d == days[j-1] {
+						continue
+					}
+					if !add(first.AddDate(0, 0, d-1)) {
+						break months
+					}
+				}
+			}
+			break
+		}
 		for i := 0; ; i++ {
 			t := start.AddDate(0, i*interval, 0)
 			if t.Day() != start.Day() {

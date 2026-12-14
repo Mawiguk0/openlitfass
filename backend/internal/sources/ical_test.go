@@ -138,7 +138,7 @@ func TestICalRRule(t *testing.T) {
 }
 
 func TestICalUnsupportedRRuleFallsBack(t *testing.T) {
-	body := cal("BEGIN:VEVENT\r\nUID:x\r\nSUMMARY:Nth\r\nDTSTART:20261201T100000\r\nRRULE:FREQ=MONTHLY;BYDAY=1MO\r\nEND:VEVENT\r\n")
+	body := cal("BEGIN:VEVENT\r\nUID:x\r\nSUMMARY:Nth\r\nDTSTART:20261201T100000\r\nRRULE:FREQ=MONTHLY;BYDAY=MO\r\nEND:VEVENT\r\n")
 	from, to := icalWindow("2026-11-20", 90)
 	evs, _ := parseICal(body, config.SourceConfig{Name: "t"}, from, to, time.Now())
 	if len(evs) != 1 || evs[0].Date != "2026-12-01" {
@@ -416,6 +416,9 @@ func TestExpandRRuleSkipsAheadWithoutChangingTheDates(t *testing.T) {
 		"FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=409",
 		"FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU;COUNT=137",
 		"FREQ=MONTHLY",
+		"FREQ=MONTHLY;BYDAY=1WE,-1FR",
+		"FREQ=MONTHLY;INTERVAL=2;BYDAY=2SA;COUNT=20",
+		"FREQ=MONTHLY;BYMONTHDAY=-1,15",
 		"FREQ=YEARLY",
 	}
 	for _, rule := range rules {
@@ -446,5 +449,130 @@ func TestExpandRRuleSkipsAheadWithoutChangingTheDates(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestICalUnsupportedMonthlyRulesFallBack(t *testing.T) {
+	for _, rrule := range []string{
+		"FREQ=MONTHLY;BYDAY=MO",     // no ordinal
+		"FREQ=MONTHLY;BYDAY=1MO,TU", // one without ordinal
+		"FREQ=MONTHLY;BYDAY=6MO",    // no sixth weekday
+		"FREQ=MONTHLY;BYDAY=2SA;BYSETPOS=1",
+		"FREQ=MONTHLY;BYDAY=2SA;BYMONTHDAY=15",
+		"FREQ=MONTHLY;BYMONTHDAY=0",
+		"FREQ=MONTHLY;BYMONTHDAY=32",
+		"FREQ=YEARLY;BYDAY=2SA",
+		"FREQ=DAILY;BYDAY=2SA",
+		"FREQ=WEEKLY;BYMONTHDAY=15",
+	} {
+		t.Run(rrule, func(t *testing.T) {
+			start := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+			got := expandRRule(start, rrule, nil, start, start.AddDate(1, 0, 0))
+			if len(got) != 1 || !got[0].Equal(start) {
+				t.Errorf("want only DTSTART, got %v", got)
+			}
+		})
+	}
+}
+
+func TestExpandRRuleMonthly(t *testing.T) {
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := func(s string) time.Time {
+		d, err := time.ParseInLocation("2006-01-02 15:04", s, berlin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	tests := []struct {
+		name  string
+		start string // DTSTART
+		rule  string
+		ex    []string
+		from  string // default: DTSTART
+		to    string
+		want  string // space-separated dates
+	}{
+		{"2nd Saturday", "2026-12-12 14:00", "FREQ=MONTHLY;BYDAY=2SA", nil, "", "2027-04-01",
+			"2026-12-12 2027-01-09 2027-02-13 2027-03-13"},
+		{"2nd and 4th Saturday", "2026-12-12 14:00", "FREQ=MONTHLY;BYDAY=2SA,4SA", nil, "", "2027-02-01",
+			"2026-12-12 2026-12-26 2027-01-09 2027-01-23"},
+		{"last Friday", "2026-12-25 19:00", "FREQ=MONTHLY;BYDAY=-1FR", nil, "", "2027-04-01",
+			"2026-12-25 2027-01-29 2027-02-26 2027-03-26"},
+		{"second to last Monday", "2026-12-21 19:00", "FREQ=MONTHLY;BYDAY=-2MO", nil, "", "2027-03-01",
+			"2026-12-21 2027-01-18 2027-02-15"},
+		{"1st and 3rd Wednesday, listed unsorted", "2026-12-02 19:00", "FREQ=MONTHLY;BYDAY=3WE,1WE", nil, "", "2027-02-01",
+			"2026-12-02 2026-12-16 2027-01-06 2027-01-20"},
+		{"5th Saturday skips months", "2026-10-31 10:00", "FREQ=MONTHLY;BYDAY=5SA", nil, "", "2027-08-01",
+			"2026-10-31 2027-01-30 2027-05-29 2027-07-31"},
+		{"BYMONTHDAY=15", "2026-12-15 10:00", "FREQ=MONTHLY;BYMONTHDAY=15", nil, "", "2027-03-01",
+			"2026-12-15 2027-01-15 2027-02-15"},
+		{"BYMONTHDAY=-1", "2026-12-31 10:00", "FREQ=MONTHLY;BYMONTHDAY=-1", nil, "", "2027-04-01",
+			"2026-12-31 2027-01-31 2027-02-28 2027-03-31"},
+		{"BYMONTHDAY=31 skips short months", "2026-12-31 10:00", "FREQ=MONTHLY;BYMONTHDAY=31", nil, "", "2027-06-01",
+			"2026-12-31 2027-01-31 2027-03-31 2027-05-31"},
+		{"BYMONTHDAY several, sorted", "2026-12-01 10:00", "FREQ=MONTHLY;BYMONTHDAY=20,-1,1", nil, "", "2027-01-01",
+			"2026-12-01 2026-12-20 2026-12-31"},
+		{"INTERVAL=2", "2026-12-12 14:00", "FREQ=MONTHLY;INTERVAL=2;BYDAY=2SA", nil, "", "2027-07-01",
+			"2026-12-12 2027-02-13 2027-04-10 2027-06-12"},
+		{"COUNT", "2026-12-12 14:00", "FREQ=MONTHLY;BYDAY=2SA;COUNT=3", nil, "", "2028-01-01",
+			"2026-12-12 2027-01-09 2027-02-13"},
+		{"COUNT with several days per month", "2026-12-02 14:00", "FREQ=MONTHLY;BYDAY=1WE,3WE;COUNT=3", nil, "", "2028-01-01",
+			"2026-12-02 2026-12-16 2027-01-06"},
+		{"UNTIL date is inclusive", "2026-12-12 14:00", "FREQ=MONTHLY;BYDAY=2SA;UNTIL=20270213", nil, "", "2028-01-01",
+			"2026-12-12 2027-01-09 2027-02-13"},
+		{"UNTIL before an occurrence", "2026-12-12 14:00", "FREQ=MONTHLY;BYDAY=2SA;UNTIL=20270212T235959", nil, "", "2028-01-01",
+			"2026-12-12 2027-01-09"},
+		{"EXDATE", "2026-12-12 14:00", "FREQ=MONTHLY;BYDAY=2SA", []string{"2027-01-09 14:00"}, "", "2027-03-01",
+			"2026-12-12 2027-02-13"},
+		{"window cuts the start", "2026-12-12 14:00", "FREQ=MONTHLY;BYDAY=2SA", nil, "2027-02-01 00:00", "2027-04-01",
+			"2027-02-13 2027-03-13"},
+		{"series from years ago", "2001-01-13 14:00", "FREQ=MONTHLY;BYDAY=2SA", nil, "2026-12-06 00:00", "2027-02-28",
+			"2026-12-12 2027-01-09 2027-02-13"},
+		{"series from years ago with COUNT ending in the window", "2020-01-13 14:00", "FREQ=MONTHLY;BYMONTHDAY=13;COUNT=84", nil, "2026-10-01 00:00", "2028-01-01",
+			"2026-10-13 2026-11-13 2026-12-13"},
+		{"DTSTART not matching: first occurrence is later", "2026-12-01 14:00", "FREQ=MONTHLY;BYDAY=2SA", nil, "", "2027-02-01",
+			"2026-12-12 2027-01-09"},
+		{"DTSTART not matching: earlier days of its month are dropped", "2026-12-20 14:00", "FREQ=MONTHLY;BYDAY=2SA,4SA", nil, "", "2027-01-20",
+			"2026-12-26 2027-01-09"},
+		{"DTSTART not matching does not count against COUNT", "2026-12-20 14:00", "FREQ=MONTHLY;BYDAY=2SA;COUNT=2", nil, "", "2028-01-01",
+			"2027-01-09 2027-02-13"},
+		{"DTSTART not matching with INTERVAL=2", "2026-12-20 14:00", "FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=1", nil, "", "2027-07-01",
+			"2027-02-01 2027-04-01 2027-06-01"},
+		{"DTSTART the same day later than the time of day", "2026-12-12 14:00", "FREQ=MONTHLY;BYDAY=2SA", nil, "2026-12-12 15:00", "2027-01-01",
+			""},
+		{"daylight saving time keeps the wall clock", "2027-03-13 14:00", "FREQ=MONTHLY;BYDAY=-1SU", nil, "", "2027-05-01",
+			"2027-03-28 2027-04-25"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			start := day(tt.start)
+			from := start
+			if tt.from != "" {
+				from = day(tt.from)
+			}
+			ex := map[int64]bool{}
+			for _, e := range tt.ex {
+				ex[day(e).Unix()] = true
+			}
+
+			// Act
+			var got []string
+			for _, occ := range expandRRule(start, tt.rule, ex, from, day(tt.to+" 00:00")) {
+				if occ.Hour() != start.Hour() || occ.Minute() != start.Minute() {
+					t.Errorf("%s: time of day changed to %s", occ.Format("2006-01-02"), occ.Format("15:04"))
+				}
+				got = append(got, occ.Format("2006-01-02"))
+			}
+
+			// Assert
+			if strings.Join(got, " ") != tt.want {
+				t.Errorf("got  %v\nwant %v", got, tt.want)
+			}
+		})
 	}
 }
