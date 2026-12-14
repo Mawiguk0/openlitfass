@@ -116,6 +116,19 @@ type Config struct {
 	// suits a container with 300 MiB of memory; OL_MAX_CONNECTIONS
 	// overrides it.
 	MaxConnections int `json:"maxConnections,omitempty"`
+	// PublicHealthz serves /healthz on the site's port, saying only
+	// whether the site is up. Defaults to true; switch it off when nothing
+	// outside needs it. The image's HEALTHCHECK uses a listener of its own
+	// (OL_HEALTH_ADDR) and keeps working. OL_PUBLIC_HEALTHZ overrides it.
+	PublicHealthz *bool `json:"publicHealthz,omitempty"`
+	// Metrics serves /metrics on the metrics listener (OL_METRICS_ADDR;
+	// without it there is no such listener). Defaults to true; OL_METRICS
+	// overrides it.
+	Metrics *bool `json:"metrics,omitempty"`
+	// DetailedStatus serves the detailed /healthz (last fetch, errors,
+	// failed sources) on the metrics listener. Defaults to true;
+	// OL_DETAILED_STATUS overrides it.
+	DetailedStatus *bool `json:"detailedStatus,omitempty"`
 	// ShowVersion shows the running openLitfass version in the footer of
 	// the site ("openLitfass 0.10.0"). Off by default: a public version
 	// number tells everyone which instances run an outdated release.

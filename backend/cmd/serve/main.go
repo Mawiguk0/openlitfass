@@ -70,7 +70,7 @@ func main() {
 	s := &app.Server{
 		Instance: inst, WebDir: *webDir, PublicDir: *publicDir, MetricsAddr: *metricsAddr, HealthAddr: *healthAddr,
 		Interval: settings.FetchInterval.Value, Options: settings.SiteOptions(), FetchSettings: settings.Fetch(),
-		MaxConnections: settings.MaxConnections.Value,
+		MaxConnections: settings.MaxConnections.Value, Disable: settings.Disabled(),
 	}
 	log.Printf("openLitfass %s, instance %q (%s)", app.Version, inst.Config.Name, inst.Dir)
 	log.Printf("settings: %s", settings)
