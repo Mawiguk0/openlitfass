@@ -1,6 +1,7 @@
 package places
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -128,7 +129,7 @@ func tokenize(s string) ([]token, error) {
 				j++
 			}
 			if j == len(r) {
-				return nil, fmt.Errorf("comment without closing quote")
+				return nil, errors.New("comment without closing quote")
 			}
 			out = append(out, token{kind: tComment, text: string(r[i+1 : j])})
 			i = j + 1
@@ -206,7 +207,7 @@ func ParseHours(s string) ([]HoursRule, error) {
 		return nil, fmt.Errorf("longer than %d characters", MaxHoursLength)
 	}
 	if strings.Contains(s, "||") {
-		return nil, fmt.Errorf("fallback rules (||) are not supported")
+		return nil, errors.New("fallback rules (||) are not supported")
 	}
 	var rules []HoursRule
 	for _, part := range splitRules(s) {
@@ -230,7 +231,7 @@ func ParseHours(s string) ([]HoursRule, error) {
 		rules = append(rules, got...)
 	}
 	if len(rules) == 0 {
-		return nil, fmt.Errorf("no rules")
+		return nil, errors.New("no rules")
 	}
 	return rules, nil
 }
@@ -293,7 +294,7 @@ func (p *ruleParser) rule() (r HoursRule, more bool, err error) {
 	if t := p.peek(); t != nil && t.kind == tNum && len(t.text) == 4 {
 		year := p.next().n
 		if !p.isWord(monthNames) {
-			return r, false, fmt.Errorf("a year must be followed by a month")
+			return r, false, errors.New("a year must be followed by a month")
 		}
 		if r.Dates, err = p.dates(year); err != nil {
 			return r, false, err
@@ -304,7 +305,7 @@ func (p *ruleParser) rule() (r HoursRule, more bool, err error) {
 		}
 	}
 	if p.isWord(dayNames) || p.isPH() {
-		if err = p.weekdays(&r); err != nil {
+		if err := p.weekdays(&r); err != nil {
 			return r, false, err
 		}
 	}
@@ -340,14 +341,14 @@ func (p *ruleParser) rule() (r HoursRule, more bool, err error) {
 	t := p.peek()
 	if t == nil {
 		if len(r.Dates) == 0 && len(r.Days) == 0 && !r.PH && !timed && !r.Off && !r.Unknown && r.Comment == "" {
-			return r, false, fmt.Errorf("empty rule")
+			return r, false, errors.New("empty rule")
 		}
 		return r, false, nil
 	}
 	if t.kind == tComma && (timed || r.Off || r.Unknown) {
 		p.next()
 		if p.peek() == nil {
-			return r, false, fmt.Errorf("nothing after \",\"")
+			return r, false, errors.New("nothing after \",\"")
 		}
 		return r, true, nil
 	}
@@ -356,13 +357,13 @@ func (p *ruleParser) rule() (r HoursRule, more bool, err error) {
 
 func (p *ruleParser) unexpected(t *token) error {
 	if what, ok := unsupported[strings.ToLower(t.text)]; ok {
-		return fmt.Errorf("%s", what)
+		return errors.New(what)
 	}
 	switch t.text {
 	case "[":
-		return fmt.Errorf("the n-th weekday of a month (Su[1]) is not supported")
+		return errors.New("the n-th weekday of a month (Su[1]) is not supported")
 	case "+":
-		return fmt.Errorf("open ends (+) are not supported")
+		return errors.New("open ends (+) are not supported")
 	}
 	return fmt.Errorf("unexpected %q", t.text)
 }
@@ -388,7 +389,7 @@ func (p *ruleParser) dates(year int) ([]DateRange, error) {
 	var out []DateRange
 	for {
 		if !p.isWord(monthNames) {
-			return nil, fmt.Errorf("month expected")
+			return nil, errors.New("month expected")
 		}
 		m1 := p.month()
 		d1, hasDay, err := p.day(m1)
@@ -408,7 +409,7 @@ func (p *ruleParser) dates(year int) ([]DateRange, error) {
 			switch {
 			case t != nil && t.kind == tNum && len(t.text) == 4:
 				if year == 0 || (t.n != year && t.n != year+1) {
-					return nil, fmt.Errorf("year ranges are not supported")
+					return nil, errors.New("year ranges are not supported")
 				}
 				endYear = t.n
 				p.next()
@@ -436,11 +437,11 @@ func (p *ruleParser) dates(year int) ([]DateRange, error) {
 				}
 				dr.To = m1*100 + d2
 			default:
-				return nil, fmt.Errorf("month or day expected after \"-\"")
+				return nil, errors.New("month or day expected after \"-\"")
 			}
 		}
 		if year != 0 && (endYear > year) != (dr.To < dr.From) {
-			return nil, fmt.Errorf("year ranges are not supported")
+			return nil, errors.New("year ranges are not supported")
 		}
 		out = append(out, dr)
 		if t := p.peek(); t == nil || t.kind != tComma || !p.commaThen(monthNames) {
@@ -463,16 +464,17 @@ func (p *ruleParser) commaThen(names map[string]int) bool {
 func (p *ruleParser) weekdays(r *HoursRule) error {
 	seen := map[int]bool{}
 	for {
-		if p.isPH() {
+		switch {
+		case p.isPH():
 			p.next()
 			r.PH = true
-		} else if p.isWord(dayNames) {
+		case p.isWord(dayNames):
 			d1 := dayNames[strings.ToLower(p.next().text)]
 			d2 := d1
 			if t := p.peek(); t != nil && t.kind == tDash {
 				p.next()
 				if !p.isWord(dayNames) {
-					return fmt.Errorf("weekday expected after \"-\"")
+					return errors.New("weekday expected after \"-\"")
 				}
 				d2 = dayNames[strings.ToLower(p.next().text)]
 			}
@@ -485,8 +487,8 @@ func (p *ruleParser) weekdays(r *HoursRule) error {
 					break
 				}
 			}
-		} else {
-			return fmt.Errorf("weekday expected")
+		default:
+			return errors.New("weekday expected")
 		}
 		t := p.peek()
 		if t == nil || t.kind != tComma {
@@ -513,11 +515,11 @@ func (p *ruleParser) times() ([]Span, error) {
 	for {
 		t := p.next()
 		if t == nil || t.kind != tTime {
-			return nil, fmt.Errorf("time expected")
+			return nil, errors.New("time expected")
 		}
 		if d := p.next(); d == nil || d.kind != tDash {
 			if d != nil && d.text == "+" {
-				return nil, fmt.Errorf("open ends (+) are not supported")
+				return nil, errors.New("open ends (+) are not supported")
 			}
 			return nil, fmt.Errorf("time span expected after %s", t.text)
 		}
@@ -526,17 +528,17 @@ func (p *ruleParser) times() ([]Span, error) {
 			if e != nil {
 				return nil, p.unexpected(e)
 			}
-			return nil, fmt.Errorf("end time expected")
+			return nil, errors.New("end time expected")
 		}
 		if t.n == 1440 {
-			return nil, fmt.Errorf("a span cannot start at 24:00")
+			return nil, errors.New("a span cannot start at 24:00")
 		}
 		end := e.n
 		if end <= t.n {
 			end += 1440
 		}
 		if n := p.peek(); n != nil && n.text == "+" {
-			return nil, fmt.Errorf("open ends (+) are not supported")
+			return nil, errors.New("open ends (+) are not supported")
 		}
 		out = append(out, Span{t.n, end})
 		if c := p.peek(); c == nil || c.kind != tComma || p.pos+1 >= len(p.toks) || p.toks[p.pos+1].kind != tTime {
