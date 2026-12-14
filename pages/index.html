@@ -117,6 +117,7 @@
   /* Instance + CTA */
   .instance { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; justify-content: space-between; }
   .instance h3 { margin: 0 0 4px; font-size: 1.15rem; }
+  .instance + .instance { margin-top: 14px; }
   .cta { background: var(--primary); color: #fff; border-radius: 18px; padding: 32px 24px; margin-top: 8px; }
   .cta h2 { color: #fff; }
   .cta p { opacity: .9; max-width: 60ch; margin: 0 0 20px; }
@@ -283,6 +284,24 @@ docker run -d --restart unless-stopped \
       <div class="btns" style="margin:0">
         <a class="btn" href="https://weissens.ee">Open calendar</a>
         <a class="btn" href="https://github.com/weissensee/weissens.ee">Instance repository</a>
+      </div>
+    </div>
+    <div class="card instance">
+      <div>
+        <h3>hst-mv.de</h3>
+        <p>Stralsund: concerts, theatre, readings, markets, sport and family events.</p>
+      </div>
+      <div class="btns" style="margin:0">
+        <a class="btn" href="https://hst-mv.de">Open calendar</a>
+      </div>
+    </div>
+    <div class="card instance">
+      <div>
+        <h3>hgw-mv.de</h3>
+        <p>Greifswald: concerts, theatre, readings, markets, sport and family events.</p>
+      </div>
+      <div class="btns" style="margin:0">
+        <a class="btn" href="https://hgw-mv.de">Open calendar</a>
       </div>
     </div>
   </section>

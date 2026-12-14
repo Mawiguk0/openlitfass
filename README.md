@@ -19,6 +19,11 @@ repository of its own, for example
 Berlin-Weißensee. An instance contains only configuration, sources and
 styling.
 
+More calendars running on openLitfass:
+
+- [hst-mv.de](https://hst-mv.de): events in Stralsund
+- [hgw-mv.de](https://hgw-mv.de): events in Greifswald
+
 ```
 openlitfass (this repository)                   instance repository (e.g. weissens.ee)
   backend/  Go: fetch, build-site, serve        instance.json
