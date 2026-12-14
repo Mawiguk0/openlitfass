@@ -80,6 +80,10 @@ type Config struct {
 	// Sitemap writes sitemap.xml and robots.txt; needs BaseURL. Off by
 	// default; OL_SITEMAP_GENERATOR overrides it.
 	Sitemap *bool `json:"sitemap,omitempty"`
+	// Embed writes embed.html, a slim event list that other websites can
+	// show in an iframe (filters as URL parameters). Off by default;
+	// OL_EMBED overrides it.
+	Embed *bool `json:"embed,omitempty"`
 	// FetchIntervalMinutes is how often serve fetches; 0 only serves (data
 	// updated elsewhere). A pointer, so 0 differs from "not set". Defaults
 	// to 360; OL_FETCH_INTERVAL overrides it.
